@@ -226,17 +226,9 @@ async function main() {
       : 0;
     const leftMs = expMs - Date.now();
 
-    const tokExp = decodeJwt(token)?.exp ? decodeJwt(token).exp * 1000 : 0;
-    const tokLeftMs = tokExp - Date.now();
-    const tokWarn =
-      tokExp && tokLeftMs <= 6 * 3600e3
-        ? `\n⚠️ التوكن غادي يسالي بعد ${Math.max(0, Math.floor(tokLeftMs / 3600e3))}س`
-        : '';
-
     if (!FORCE && leftMs > 6 * 3600e3) {
       const hrs = Math.floor(leftMs / 3600e3);
       const mins = Math.floor((leftMs % 3600e3) / 60e3);
-      await notify(`⏳ الحساب ${accountLabel}: مازال نشيط (باقي ${hrs}س ${mins}د)${tokWarn}`);
       console.log(`Skip acc${IDX}: ${hrs}h ${mins}m left`);
       return;
     }
@@ -331,7 +323,7 @@ async function main() {
       });
     }
 
-    await notify(`✅ تم تجديد الحساب ${accountLabel}${tokWarn}`);
+    await notify(`✅ تم تجديد الحساب ${accountLabel}`);
     console.log(`Done acc${IDX}`);
   } finally {
     await browser.close().catch(() => {});
