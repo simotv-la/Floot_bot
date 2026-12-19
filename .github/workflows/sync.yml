@@ -1,93 +1,74 @@
-name: daily-sync
+name: Sync Accounts
+
 on:
   schedule:
     - cron: "55 */6 * * *"
   workflow_dispatch:
     inputs:
       account:
-        description: "all or account number"
+        description: "Account number or all"
         required: false
         default: "all"
-        type: string
       force:
-        description: "force run (true/false)"
+        description: "Force renew (true/false)"
         required: false
         default: "false"
-        type: string
+
 permissions:
-  contents: write
+  contents: read
+
 jobs:
-  setup:
+  list:
     runs-on: ubuntu-latest
     outputs:
-      accounts: ${{ steps.list.outputs.accounts }}
+      accounts: ${{ steps.get.outputs.accounts }}
     steps:
-      - uses: actions/setup-node@v4
-        with: { node-version: "20" }
-      - id: list
+      - name: Get account list
+        id: get
         env:
           TOKENS_URL: ${{ secrets.TOKENS_URL }}
-          REQ_ACC: ${{ inputs.account || 'all' }}
+          REQ_ACC: ${{ github.event.inputs.account || 'all' }}
         run: |
-          node - << 'EOF'
-          import fs from 'node:fs';
-          const req = (process.env.REQ_ACC || 'all').trim().toLowerCase();
-          let arr = [];
-          if (/^\d+$/.test(req)) {
-            arr = [Number(req)];
-          } else {
-            const u = (process.env.TOKENS_URL || '').trim();
-            if (u) {
-              const sep = u.includes('?') ? '&' : '?';
-              const r = await fetch(`${u}${sep}list=1`, { redirect: 'follow' });
-              const d = await r.json().catch(() => ({}));
-              if (d?.ok && Array.isArray(d.accounts)) {
-                arr = d.accounts.map(Number).filter((n) => Number.isFinite(n) && n > 0);
-              }
-            }
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `accounts=${JSON.stringify(arr)}\n`);
-          console.log('Active accounts:', arr.length);
-          EOF
-  sync:
-    needs: setup
-    if: needs.setup.outputs.accounts != '[]' && needs.setup.outputs.accounts != ''
+          if [ "$REQ_ACC" != "all" ] && [ -n "$REQ_ACC" ]; then
+            echo "accounts=[\"$REQ_ACC\"]" >> "$GITHUB_OUTPUT"
+          else
+            SEP="?"
+            case "$TOKENS_URL" in *\?*) SEP="&" ;; esac
+            JSON=$(curl -fsSL "${TOKENS_URL}${SEP}list=1")
+            ACCS=$(echo "$JSON" | jq -c '.accounts | map(tostring)')
+            if [ -z "$ACCS" ] || [ "$ACCS" = "null" ] || [ "$ACCS" = "[]" ]; then
+              echo "No accounts found"
+              exit 1
+            fi
+            echo "accounts=$ACCS" >> "$GITHUB_OUTPUT"
+          fi
+
+  run:
+    needs: list
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 5
       matrix:
-        account: ${{ fromJSON(needs.setup.outputs.accounts) }}
-    concurrency: job-acc${{ matrix.account }}
+        account: ${{ fromJSON(needs.list.outputs.accounts) }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
-        with: { node-version: "20" }
-      - uses: actions/cache@v4
         with:
-          path: ~/.app-cache
-          key: app-acc${{ matrix.account }}-${{ github.run_id }}
-          restore-keys: app-acc${{ matrix.account }}-
-      - run: npm i --no-audit --no-fund puppeteer-core@23
-      - run: node auto.mjs
+          node-version: 20
+
+      - name: Install puppeteer-core
+        run: npm install --no-save puppeteer-core
+
+      - name: Run auto.mjs
         env:
           ACCOUNT: ${{ matrix.account }}
           TARGET_URL: ${{ secrets.TARGET_URL }}
           TOKENS_URL: ${{ secrets.TOKENS_URL }}
           APP_SEED: ${{ secrets.APP_SEED }}
-          FORCE: ${{ inputs.force || 'false' }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+          EVENT_NAME: ${{ github.event_name }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
-  heartbeat:
-    needs: sync
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          mkdir -p .hb && date -u +%FT%TZ > .hb/last-run
-          git config user.name sync-bot && git config user.email bot@local
-          git add .hb/last-run && git commit -m "heartbeat $(date -u +%F)" || true
-          git push || true
+        run: node auto.mjs
