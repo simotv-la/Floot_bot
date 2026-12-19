@@ -10,6 +10,7 @@ const BASE = (process.env.TARGET_URL || '').trim().replace(/\/+$/, '');
 const TOKENS_URL = (process.env.TOKENS_URL || '').trim();
 const FP_SEED = (process.env.APP_SEED || 'default-seed').trim();
 const FORCE = String(process.env.FORCE || '').toLowerCase() === 'true';
+const IS_MANUAL_CHECK = process.env.EVENT_NAME === 'workflow_dispatch' && !FORCE;
 const TG_TOKEN = (process.env.TG_TOKEN || '').trim();
 const TG_CHAT = (process.env.TG_CHAT || '').trim();
 
@@ -229,6 +230,9 @@ async function main() {
     if (!FORCE && leftMs > 6 * 3600e3) {
       const hrs = Math.floor(leftMs / 3600e3);
       const mins = Math.floor((leftMs % 3600e3) / 60e3);
+      if (IS_MANUAL_CHECK) {
+        await notify(`⏳ الحساب ${accountLabel}: مزال ليه ${hrs} ساعة و ${mins} دقيقة`);
+      }
       console.log(`Skip acc${IDX}: ${hrs}h ${mins}m left`);
       return;
     }
