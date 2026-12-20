@@ -5,14 +5,13 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 
 const IDX = String(process.env.ACCOUNT || '1');
-const NUM_IDX = Number(IDX);
 const BASE = (process.env.TARGET_URL || '').trim().replace(/\/+$/, '');
 const TOKENS_URL = (process.env.TOKENS_URL || '').trim();
 const FP_SEED = (process.env.APP_SEED || 'default-seed').trim();
 const FORCE = String(process.env.FORCE || '').toLowerCase() === 'true';
 const IS_MANUAL_CHECK = process.env.EVENT_NAME === 'workflow_dispatch' && !FORCE;
-const TG_TOKEN = (process.env.TG_TOKEN || '').trim();
-const TG_CHAT = (process.env.TG_CHAT || '').trim();
+const RESULT_DIR = path.join(process.cwd(), 'results');
+const RESULT_FILE = path.join(RESULT_DIR, `result-${IDX.padStart(3, '0')}.txt`);
 
 const fp = crypto
   .createHash('sha256')
@@ -21,6 +20,11 @@ const fp = crypto
   .slice(0, 32);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function saveResult(text) {
+  fs.mkdirSync(RESULT_DIR, { recursive: true });
+  fs.writeFileSync(RESULT_FILE, `${text}\n`, 'utf8');
+}
 
 function decodeJwt(token) {
   try {
@@ -66,41 +70,11 @@ async function fetchRemoteToken() {
     const sep = TOKENS_URL.includes('?') ? '&' : '?';
     const res = await fetch(`${TOKENS_URL}${sep}acc=${IDX}`, { redirect: 'follow' });
     const data = await res.json().catch(() => ({}));
-    if (data?.ok && data?.token) {
-      return String(data.token).trim();
-    }
+    if (data?.ok && data?.token) return String(data.token).trim();
   } catch (e) {
     console.warn(`Remote fetch failed acc${IDX}:`, e.message);
   }
   return '';
-}
-
-async function notify(text) {
-  if (!TG_TOKEN || !TG_CHAT) return;
-  await sleep((NUM_IDX - 1) * 1500);
-  const url = `https://api.telegram.org/bot${TG_TOKEN}/sendMessage`;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: TG_CHAT, text }),
-      });
-      if (res.status === 429) {
-        const data = await res.json().catch(() => ({}));
-        const waitSec = Number(data?.parameters?.retry_after || 3);
-        await sleep((waitSec + 1) * 1000);
-        continue;
-      }
-      if (!res.ok) {
-        console.error(`TG error acc${IDX}:`, res.status);
-      }
-      return;
-    } catch (e) {
-      console.error(`TG fetch error acc${IDX}:`, e.message);
-      await sleep(2000);
-    }
-  }
 }
 
 function findChrome() {
@@ -114,9 +88,7 @@ function findChrome() {
 }
 
 async function main() {
-  if (!BASE) {
-    throw new Error('TARGET_URL غير موجود في Secrets');
-  }
+  if (!BASE) throw new Error('TARGET_URL غير موجود في Secrets');
 
   const remoteToken = await fetchRemoteToken();
   const userDataDir = path.join(os.homedir(), '.app-cache', `profile-acc${IDX}`);
@@ -151,9 +123,7 @@ async function main() {
         get: () => ['ar-MA', 'ar', 'fr-FR', 'fr', 'en-US', 'en'],
       });
       Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
-      if (t) {
-        localStorage.setItem('jsonwebToken', t);
-      }
+      if (t) localStorage.setItem('jsonwebToken', t);
     }, initialToken);
 
     await page.goto(`${BASE}/renew.html`, {
@@ -170,7 +140,7 @@ async function main() {
     if (!token || isTokenExpired(token)) {
       const tokEmail = decodeJwt(token)?.email;
       if (tokEmail) accountLabel = tokEmail;
-      throw new Error('التوكن منتهي الصلاحية — جدّده وأرسل tokens.json للبوت');
+      throw new Error('التوكن منتهي الصلاحية');
     }
 
     const tokEmail = decodeJwt(token)?.email;
@@ -197,9 +167,7 @@ async function main() {
       });
       const text = await res.text();
       let json = null;
-      try {
-        json = JSON.parse(text);
-      } catch {}
+      try { json = JSON.parse(text); } catch {}
       if (res.status < 200 || res.status >= 300) {
         const err = new Error(json?.message || json?.error || `HTTP ${res.status}`);
         err.status = res.status;
@@ -212,15 +180,11 @@ async function main() {
     try {
       sub = await api('/api/v1/subscriptions');
     } catch (err) {
-      if (isAuthError(err)) {
-        throw new Error('التوكن منتهي الصلاحية — جدّده وأرسل tokens.json للبوت');
-      }
+      if (isAuthError(err)) throw new Error('التوكن منتهي الصلاحية');
       throw err;
     }
 
-    if (sub?.user?.email) {
-      accountLabel = sub.user.email;
-    }
+    if (sub?.user?.email) accountLabel = sub.user.email;
 
     const expMs = sub?.active?.expired_at
       ? new Date(sub.active.expired_at).getTime()
@@ -231,7 +195,7 @@ async function main() {
       const hrs = Math.floor(leftMs / 3600e3);
       const mins = Math.floor((leftMs % 3600e3) / 60e3);
       if (IS_MANUAL_CHECK) {
-        await notify(`⏳ الحساب ${accountLabel}: مزال ليه ${hrs} ساعة و ${mins} دقيقة`);
+        saveResult(`⏳ ${accountLabel}: ${hrs}س ${mins}د`);
       }
       console.log(`Skip acc${IDX}: ${hrs}h ${mins}m left`);
       return;
@@ -239,9 +203,7 @@ async function main() {
 
     const codeRes = await api('/api/v1/codes');
     const codeToken = codeRes?.token;
-    if (!codeToken) {
-      throw new Error('ما قدرناش نجيبو كود التفعيل');
-    }
+    if (!codeToken) throw new Error('ما قدرناش نجيبو كود التفعيل');
 
     await fetch(
       `${BASE}/api/v1/codes/download?token=${encodeURIComponent(codeToken)}`,
@@ -261,9 +223,7 @@ async function main() {
 
     const payload = decodeJwt(codeToken);
     const code = payload?.code?.code;
-    if (!code) {
-      throw new Error('فشل استخراج الكود من التوكن');
-    }
+    if (!code) throw new Error('فشل استخراج الكود من التوكن');
 
     let renewed = false;
     try {
@@ -280,7 +240,6 @@ async function main() {
           input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
         }
-
         const selects = Array.from(document.querySelectorAll('select'));
         for (const sel of selects) {
           const allOpt = Array.from(sel.options).find(
@@ -293,7 +252,6 @@ async function main() {
             sel.dispatchEvent(new Event('change', { bubbles: true }));
           }
         }
-
         const btn = Array.from(document.querySelectorAll('button')).find((b) =>
           b.textContent.includes('تفعيل')
         );
@@ -305,9 +263,7 @@ async function main() {
       const afterExp = afterSub?.active?.expired_at
         ? new Date(afterSub.active.expired_at).getTime()
         : 0;
-      if (afterExp > expMs) {
-        renewed = true;
-      }
+      if (afterExp > expMs) renewed = true;
     } catch (uiErr) {
       console.warn(`UI fallback acc${IDX}:`, uiErr.message);
     }
@@ -327,15 +283,15 @@ async function main() {
       });
     }
 
-    await notify(`✅ تم تجديد الحساب ${accountLabel}`);
+    saveResult(`✅ ${accountLabel}: تم التجديد`);
     console.log(`Done acc${IDX}`);
   } finally {
     await browser.close().catch(() => {});
   }
 }
 
-main().catch(async (err) => {
+main().catch((err) => {
   console.error(`Error acc${IDX}:`, err.message);
-  await notify(`❌ الحساب ${accountLabel}: ${err.message}`);
+  saveResult(`❌ ${accountLabel}: ${err.message}`);
   process.exit(1);
 });
