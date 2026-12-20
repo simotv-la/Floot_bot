@@ -117,8 +117,8 @@ jobs:
 
           if (!lines.length) process.exit(0);
 
-          const renewed = lines.filter((l) => l.startsWith('✅'));
-          const pending = lines.filter((l) => l.startsWith('⏳'));
+          const renewed = lines.filter((l) => l.startsWith('🔃'));
+          const pending = lines.filter((l) => l.startsWith('✅'));
           const failed = lines.filter((l) => l.startsWith('❌'));
 
           const ordered = [...renewed, ...failed, ...pending];
