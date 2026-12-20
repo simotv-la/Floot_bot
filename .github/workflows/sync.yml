@@ -79,14 +79,57 @@ jobs:
           APP_SEED: ${{ secrets.APP_SEED }}
           FORCE: ${{ inputs.force || 'false' }}
           EVENT_NAME: ${{ github.event_name }}
-          TG_TOKEN: ${{ secrets.TG_TOKEN }}
-          TG_CHAT: ${{ secrets.TG_CHAT }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.account }}
+          path: results/
+          if-no-files-found: ignore
   heartbeat:
     needs: sync
     if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: result-*
+          path: results
+          merge-multiple: true
+      - name: Send single Telegram summary
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+        run: |
+          node - << 'EOF'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const token = (process.env.TG_TOKEN || '').trim();
+          const chat = (process.env.TG_CHAT || '').trim();
+          if (!token || !chat || !fs.existsSync('results')) process.exit(0);
+
+          const files = fs.readdirSync('results').filter((f) => f.endsWith('.txt')).sort();
+          const lines = files
+            .map((f) => fs.readFileSync(path.join('results', f), 'utf8').trim())
+            .filter(Boolean);
+
+          if (!lines.length) process.exit(0);
+
+          const renewed = lines.filter((l) => l.startsWith('✅'));
+          const pending = lines.filter((l) => l.startsWith('⏳'));
+          const failed = lines.filter((l) => l.startsWith('❌'));
+
+          const ordered = [...renewed, ...failed, ...pending];
+          const text = `📊 تقرير الحسابات (${lines.length}):\n\n${ordered.join('\n')}`.slice(0, 4000);
+
+          await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: chat, text }),
+          });
+          EOF
       - run: |
           mkdir -p .hb && date -u +%FT%TZ > .hb/last-run
           git config user.name sync-bot && git config user.email bot@local
