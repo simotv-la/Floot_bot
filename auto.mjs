@@ -21,6 +21,13 @@ const fp = crypto
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function fmtHM(ms) {
+  const totalMin = Math.max(0, Math.floor(ms / 60e3));
+  const hrs = Math.floor(totalMin / 60);
+  const mins = String(totalMin % 60).padStart(2, '0');
+  return `${hrs}:${mins}`;
+}
+
 function saveResult(text) {
   fs.mkdirSync(RESULT_DIR, { recursive: true });
   fs.writeFileSync(RESULT_FILE, `${text}\n`, 'utf8');
@@ -192,12 +199,10 @@ async function main() {
     const leftMs = expMs - Date.now();
 
     if (!FORCE && leftMs > 6 * 3600e3) {
-      const hrs = Math.floor(leftMs / 3600e3);
-      const mins = Math.floor((leftMs % 3600e3) / 60e3);
       if (IS_MANUAL_CHECK) {
-        saveResult(`⏳ ${accountLabel}: ${hrs}س ${mins}د`);
+        saveResult(`✅ ${accountLabel} ${fmtHM(leftMs)}`);
       }
-      console.log(`Skip acc${IDX}: ${hrs}h ${mins}m left`);
+      console.log(`Skip acc${IDX}: ${fmtHM(leftMs)} left`);
       return;
     }
 
@@ -283,7 +288,12 @@ async function main() {
       });
     }
 
-    saveResult(`✅ ${accountLabel}: تم التجديد`);
+    const finalSub = await api('/api/v1/subscriptions').catch(() => null);
+    const finalExp = finalSub?.active?.expired_at
+      ? new Date(finalSub.active.expired_at).getTime()
+      : 0;
+    const finalTime = finalExp > Date.now() ? ` ${fmtHM(finalExp - Date.now())}` : '';
+    saveResult(`🔃 ${accountLabel}${finalTime}`);
     console.log(`Done acc${IDX}`);
   } finally {
     await browser.close().catch(() => {});
