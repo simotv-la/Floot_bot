@@ -251,10 +251,18 @@ async function main() {
       : 0;
     const leftMs = expMs - Date.now();
 
+    // Manual /check ONLY inspects status and never renews
+    if (IS_MANUAL_CHECK) {
+      saveResult(
+        leftMs > 0
+          ? `✅ ${accountLabel} ${fmtHM(leftMs)}`
+          : `❌ ${accountLabel}: منتهي`
+      );
+      console.log(`Check only acc${IDX}: ${fmtHM(leftMs)} left`);
+      return;
+    }
+
     if (!FORCE && leftMs > 6 * 3600e3) {
-      if (IS_MANUAL_CHECK) {
-        saveResult(`✅ ${accountLabel} ${fmtHM(leftMs)}`);
-      }
       console.log(`Skip acc${IDX}: ${fmtHM(leftMs)} left`);
       return;
     }
