@@ -118,10 +118,15 @@ jobs:
           if (!lines.length) process.exit(0);
 
           const renewed = lines.filter((l) => l.startsWith('🔃'));
-          const pending = lines.filter((l) => l.startsWith('✅'));
+          const deleted = lines.filter((l) => l.startsWith('🗑️'));
+          const suspended = lines.filter((l) => l.startsWith('⛔'));
           const failed = lines.filter((l) => l.startsWith('❌'));
+          const pending = lines.filter((l) => l.startsWith('✅'));
+          const other = lines.filter(
+            (l) => !['🔃', '🗑️', '⛔', '❌', '✅'].some((p) => l.startsWith(p))
+          );
 
-          const ordered = [...renewed, ...failed, ...pending];
+          const ordered = [...renewed, ...deleted, ...suspended, ...failed, ...other, ...pending];
           const text = `📊 تقرير الحسابات (${lines.length}):\n\n${ordered.join('\n')}`.slice(0, 4000);
 
           await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
