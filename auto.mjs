@@ -69,6 +69,17 @@ function isAuthError(err) {
   );
 }
 
+function isSuspendedError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('موقوف') ||
+    msg.includes('توقيف') ||
+    msg.includes('إيقاف') ||
+    msg.includes('suspended') ||
+    msg.includes('banned')
+  );
+}
+
 let accountLabel = `acc${IDX}`;
 
 async function fetchRemoteToken() {
@@ -82,6 +93,44 @@ async function fetchRemoteToken() {
     console.warn(`Remote fetch failed acc${IDX}:`, e.message);
   }
   return '';
+}
+
+async function deleteRemoteAccount(email) {
+  if (!TOKENS_URL) return false;
+  try {
+    const res = await fetch(TOKENS_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'delete',
+        acc: IDX,
+        index: IDX,
+        email,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data?.ok !== false;
+  } catch (e) {
+    console.warn(`Remote delete failed acc${IDX}:`, e.message);
+    return false;
+  }
+}
+
+async function handleSuspended(leftMs) {
+  if (leftMs > 0) {
+    saveResult(`⛔ ${accountLabel} ${fmtHM(leftMs)} (موقوف)`);
+    console.log(`Suspended but active acc${IDX}: ${fmtHM(leftMs)} left`);
+    return;
+  }
+  const deleted = await deleteRemoteAccount(accountLabel);
+  if (deleted) {
+    saveResult(`🗑️ تم اقفال الحساب ${accountLabel} من قبل ادارة ugeen.live وتم حدفه من قاعدة بيانات github`);
+    console.log(`Deleted suspended expired acc${IDX}: ${accountLabel}`);
+  } else {
+    saveResult(`❌ ${accountLabel}: موقوف ومنتهي (فشل الحذف من القاعدة)`);
+    console.warn(`Failed deleting acc${IDX}: ${accountLabel}`);
+  }
 }
 
 function findChrome() {
@@ -187,6 +236,10 @@ async function main() {
     try {
       sub = await api('/api/v1/subscriptions');
     } catch (err) {
+      if (isSuspendedError(err)) {
+        await handleSuspended(0);
+        return;
+      }
       if (isAuthError(err)) throw new Error('التوكن منتهي الصلاحية');
       throw err;
     }
@@ -206,7 +259,17 @@ async function main() {
       return;
     }
 
-    const codeRes = await api('/api/v1/codes');
+    let codeRes;
+    try {
+      codeRes = await api('/api/v1/codes');
+    } catch (err) {
+      if (isSuspendedError(err)) {
+        await handleSuspended(leftMs);
+        return;
+      }
+      throw err;
+    }
+
     const codeToken = codeRes?.token;
     if (!codeToken) throw new Error('ما قدرناش نجيبو كود التفعيل');
 
@@ -282,10 +345,18 @@ async function main() {
         list.find((b) => String(b?.name || '').includes('جميع')) || list[0];
       const bouquetId = allBouquet?.id || 1;
 
-      await api('/api/v1/subscriptions', {
-        method: 'POST',
-        body: { bouquetId, code, token: codeToken },
-      });
+      try {
+        await api('/api/v1/subscriptions', {
+          method: 'POST',
+          body: { bouquetId, code, token: codeToken },
+        });
+      } catch (err) {
+        if (isSuspendedError(err)) {
+          await handleSuspended(leftMs);
+          return;
+        }
+        throw err;
+      }
     }
 
     const finalSub = await api('/api/v1/subscriptions').catch(() => null);
