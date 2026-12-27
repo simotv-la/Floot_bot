@@ -75,6 +75,9 @@ function isSuspendedError(err) {
     msg.includes('موقوف') ||
     msg.includes('توقيف') ||
     msg.includes('إيقاف') ||
+    msg.includes('حظر') ||
+    msg.includes('محظور') ||
+    msg.includes('غير شرعية') ||
     msg.includes('suspended') ||
     msg.includes('banned')
   );
@@ -251,7 +254,6 @@ async function main() {
       : 0;
     const leftMs = expMs - Date.now();
 
-    // Manual /check ONLY inspects status and never renews
     if (IS_MANUAL_CHECK) {
       saveResult(
         leftMs > 0
