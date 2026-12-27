@@ -1,7 +1,7 @@
 name: daily-sync
 on:
   schedule:
-    - cron: "55 */6 * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       account:
